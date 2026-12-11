@@ -6,14 +6,17 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
     return c > 3 && r && Object.defineProperty(target, key, r), r;
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AppModule = void 0;
-exports.redisConnection = redisConnection;
+exports.AppModule = exports.redisConnection = void 0;
 const common_1 = require("@nestjs/common");
 const mongoose_1 = require("@nestjs/mongoose");
 const bullmq_1 = require("@nestjs/bullmq");
 const throttler_1 = require("@nestjs/throttler");
 const core_1 = require("@nestjs/core");
 const env_1 = require("./config/env");
+const redis_1 = require("./config/redis");
+Object.defineProperty(exports, "redisConnection", { enumerable: true, get: function () { return redis_1.redisConnection; } });
+const events_module_1 = require("./events/events.module");
+const mail_module_1 = require("./mail/mail.module");
 const all_exceptions_filter_1 = require("./common/http/all-exceptions.filter");
 const origin_middleware_1 = require("./common/http/origin.middleware");
 const auth_module_1 = require("./auth/auth.module");
@@ -29,26 +32,6 @@ const search_module_1 = require("./search/search.module");
 const account_module_1 = require("./account/account.module");
 const health_module_1 = require("./health/health.module");
 const maintenance_module_1 = require("./maintenance/maintenance.module");
-function redisConnection() {
-    const e = (0, env_1.env)();
-    if (e.REDIS_URL) {
-        const u = new URL(e.REDIS_URL.includes('://') ? e.REDIS_URL : `redis://${e.REDIS_URL}`);
-        return {
-            host: u.hostname,
-            port: u.port ? Number(u.port) : 6379,
-            username: u.username ? decodeURIComponent(u.username) : undefined,
-            password: u.password ? decodeURIComponent(u.password) : undefined,
-            db: u.pathname.length > 1 ? Number(u.pathname.slice(1)) || 0 : 0,
-            tls: u.protocol === 'rediss:' || u.hostname.endsWith('upstash.io') ? {} : undefined,
-        };
-    }
-    return {
-        host: e.REDIS_HOST.replace(/^\w+:\/\//, ''),
-        port: e.REDIS_PORT,
-        password: e.REDIS_PASSWORD || undefined,
-        tls: e.REDIS_HOST.includes('upstash.io') ? {} : undefined,
-    };
-}
 let AppModule = class AppModule {
     configure(consumer) {
         consumer.apply(origin_middleware_1.OriginCheckMiddleware).forRoutes('{*path}');
@@ -59,8 +42,10 @@ exports.AppModule = AppModule = __decorate([
     (0, common_1.Module)({
         imports: [
             mongoose_1.MongooseModule.forRootAsync({ useFactory: () => ({ uri: (0, env_1.env)().MONGO_URL }) }),
-            bullmq_1.BullModule.forRootAsync({ useFactory: () => ({ connection: redisConnection(), prefix: (0, env_1.env)().QUEUE_PREFIX }) }),
+            bullmq_1.BullModule.forRootAsync({ useFactory: () => ({ connection: (0, redis_1.redisConnection)(), prefix: (0, env_1.env)().QUEUE_PREFIX }) }),
             throttler_1.ThrottlerModule.forRoot({ throttlers: [{ name: 'default', ttl: 60_000, limit: 300 }] }),
+            events_module_1.EventsModule,
+            mail_module_1.MailModule,
             storage_module_1.StorageModule,
             ai_module_1.AiModule,
             vector_module_1.VectorModule,

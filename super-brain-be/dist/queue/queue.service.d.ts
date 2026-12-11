@@ -7,6 +7,7 @@ export declare class QueueService {
         reembedOnly?: boolean;
     }): Promise<void>;
     ping(): Promise<boolean>;
+    pendingContentIds(): Promise<Set<string>>;
     counts(): Promise<{
         [index: string]: number;
     }>;

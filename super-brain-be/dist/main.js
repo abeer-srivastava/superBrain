@@ -11,6 +11,7 @@ const helmet_1 = __importDefault(require("helmet"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
 const env_1 = require("./config/env");
 const dns_cache_1 = require("./common/bootstrap/dns-cache");
+const request_id_1 = require("./common/http/request-id");
 const app_module_1 = require("./app.module");
 async function createApp() {
     const config = (0, env_1.env)();
@@ -20,8 +21,13 @@ async function createApp() {
     const trust = config.TRUST_PROXY;
     app.set('trust proxy', trust === 'false' ? false : /^\d+$/.test(trust) ? Number(trust) : trust);
     app.disable('x-powered-by');
+    app.use(request_id_1.requestIdMiddleware);
     app.use((0, helmet_1.default)({ crossOriginResourcePolicy: { policy: 'same-site' } }));
     app.use((0, cookie_parser_1.default)());
+    app.use((_req, res, next) => {
+        res.setHeader('Cache-Control', 'private, no-store');
+        next();
+    });
     app.useBodyParser('json', { limit: '1mb' });
     app.setGlobalPrefix('api/v1');
     const origins = (0, env_1.allowedOrigins)();
@@ -29,7 +35,8 @@ async function createApp() {
         origin: origins.length > 0 ? origins : true,
         credentials: true,
         methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+        allowedHeaders: ['Content-Type', 'Authorization', 'Accept', request_id_1.REQUEST_ID_HEADER],
+        exposedHeaders: [request_id_1.REQUEST_ID_HEADER],
     });
     app.enableShutdownHooks();
     return app;

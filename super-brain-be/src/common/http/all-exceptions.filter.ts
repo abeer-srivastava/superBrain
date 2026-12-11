@@ -3,6 +3,8 @@ import { ThrottlerException } from '@nestjs/throttler';
 import type { Response, Request } from 'express';
 import { Error as MongooseError } from 'mongoose';
 import { ZodError } from 'zod';
+import { env } from '../../config/env';
+import { getRequestId } from './request-id';
 
 /**
  * Normalises every error into `{ statusCode, message, errors? }` and makes
@@ -39,6 +41,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = Array.isArray(b.message) ? b.message.join(', ') : (b.message ?? message);
         errors = b.errors;
       }
+      // Multer's own wording ("File too large") doesn't tell people the limit.
+      if (status === HttpStatus.PAYLOAD_TOO_LARGE && /file too large/i.test(message)) {
+        message = `That file is too large. The limit is ${env().MAX_UPLOAD_MB} MB.`;
+      }
     } else if (exception instanceof ZodError) {
       status = HttpStatus.BAD_REQUEST;
       message = exception.issues[0]?.message ?? 'Invalid request';
@@ -54,10 +60,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message = 'Request is too large';
     }
 
+    const requestId = getRequestId(req);
     if (status >= 500) {
-      this.logger.error(`${req.method} ${req.url} → ${status}`, (exception as Error)?.stack ?? String(exception));
+      this.logger.error(`${req.method} ${req.url} → ${status} [req ${requestId ?? '-'}]`, (exception as Error)?.stack ?? String(exception));
     }
 
-    res.status(status).json({ statusCode: status, message, ...(errors ? { errors } : {}) });
+    res.status(status).json({ statusCode: status, message, ...(errors ? { errors } : {}), ...(requestId ? { requestId } : {}) });
   }
 }

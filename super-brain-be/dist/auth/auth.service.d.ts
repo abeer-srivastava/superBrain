@@ -8,7 +8,11 @@ export interface JwtPayload {
     sub: string;
     username: string;
     tv: number;
+    iat?: number;
+    aud?: string | string[];
 }
+export declare const RECENT_AUTH_SECONDS: number;
+export declare function isRecentAuth(issuedAt: number | undefined, now?: number): boolean;
 export declare class AuthService {
     private readonly userService;
     private readonly jwtService;

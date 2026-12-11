@@ -17,14 +17,25 @@ export declare const SigninSchema: z.ZodPipe<z.ZodObject<{
     username?: string | undefined;
 }>>;
 export declare const ChangePasswordSchema: z.ZodObject<{
-    currentPassword: z.ZodString;
+    currentPassword: z.ZodOptional<z.ZodString>;
     newPassword: z.ZodString;
 }, z.core.$strip>;
 export declare const UpdateProfileSchema: z.ZodObject<{
     displayName: z.ZodOptional<z.ZodNullable<z.ZodString>>;
 }, z.core.$strip>;
 export declare const DeleteAccountSchema: z.ZodObject<{
-    password: z.ZodString;
+    password: z.ZodOptional<z.ZodString>;
+    confirm: z.ZodOptional<z.ZodString>;
+}, z.core.$strip>;
+export declare const ForgotPasswordSchema: z.ZodObject<{
+    email: z.ZodString;
+}, z.core.$strip>;
+export declare const ResetPasswordSchema: z.ZodObject<{
+    token: z.ZodString;
+    newPassword: z.ZodString;
+}, z.core.$strip>;
+export declare const VerifyEmailSchema: z.ZodObject<{
+    token: z.ZodString;
 }, z.core.$strip>;
 export type SignupDto = z.infer<typeof SignupSchema>;
 export type SigninDto = z.infer<typeof SigninSchema>;

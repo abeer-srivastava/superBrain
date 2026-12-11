@@ -26,6 +26,8 @@ export function assertObjectId(id: string): string {
 export interface AuthUser {
   userId: string;
   username: string;
+  /** When the current session was issued (seconds since epoch), for "recent sign-in" checks. */
+  issuedAt?: number;
 }
 
 /** `@CurrentUser() user: AuthUser` — the authenticated principal. */

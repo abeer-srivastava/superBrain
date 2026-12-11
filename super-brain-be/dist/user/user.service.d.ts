@@ -1,11 +1,18 @@
 import { Model } from 'mongoose';
-import { User, UserDocument } from './schemas/user.schema';
+import { User, UserDocument, type Identity, type OAuthProvider } from './schemas/user.schema';
 export interface PublicUser {
     id: string;
     username: string;
     email: string;
     displayName: string | null;
     createdAt: Date | undefined;
+    emailVerified: boolean;
+    hasPassword?: boolean;
+    identities: {
+        provider: OAuthProvider;
+        email: string | null;
+        linkedAt: Date;
+    }[];
 }
 export declare class UserService {
     private userModel;
@@ -15,6 +22,41 @@ export declare class UserService {
         username: string;
         passwordHash: string;
     }): Promise<UserDocument>;
+    createFromIdentity(data: {
+        email: string;
+        username: string;
+        displayName?: string;
+        identity: Omit<Identity, 'linkedAt'>;
+    }): Promise<UserDocument>;
+    findByIdentity(provider: OAuthProvider, providerId: string): Promise<(import("mongoose").Document<unknown, {}, User, {}, import("mongoose").DefaultSchemaOptions> & User & {
+        _id: import("mongoose").Types.ObjectId;
+    } & {
+        __v: number;
+    } & {
+        id: string;
+    }) | null>;
+    addIdentity(userId: string, identity: Omit<Identity, 'linkedAt'>): Promise<(import("mongoose").Document<unknown, {}, User, {}, import("mongoose").DefaultSchemaOptions> & User & {
+        _id: import("mongoose").Types.ObjectId;
+    } & {
+        __v: number;
+    } & {
+        id: string;
+    }) | null>;
+    removeIdentity(userId: string, provider: OAuthProvider): Promise<(import("mongoose").Document<unknown, {}, User, {}, import("mongoose").DefaultSchemaOptions> & User & {
+        _id: import("mongoose").Types.ObjectId;
+    } & {
+        __v: number;
+    } & {
+        id: string;
+    }) | null>;
+    markEmailVerified(userId: string): Promise<(import("mongoose").Document<unknown, {}, User, {}, import("mongoose").DefaultSchemaOptions> & User & {
+        _id: import("mongoose").Types.ObjectId;
+    } & {
+        __v: number;
+    } & {
+        id: string;
+    }) | null>;
+    usernameTaken(username: string): Promise<boolean>;
     findByUsername(username: string): Promise<(import("mongoose").Document<unknown, {}, User, {}, import("mongoose").DefaultSchemaOptions> & User & {
         _id: import("mongoose").Types.ObjectId;
     } & {

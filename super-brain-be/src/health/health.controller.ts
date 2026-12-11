@@ -7,6 +7,9 @@ import { VectorService } from '../vector/vector.service';
 import { QueueService } from '../queue/queue.service';
 import { EmbeddingService } from '../ai/embedding.service';
 import { AiService } from '../ai/ai.service';
+import { env } from '../config/env';
+import { enabledProviders } from '../auth/oauth/oauth.providers';
+import { MailService } from '../mail/mail.service';
 
 @Controller('health')
 @SkipThrottle()
@@ -17,6 +20,7 @@ export class HealthController {
     private readonly queue: QueueService,
     private readonly embeddings: EmbeddingService,
     private readonly ai: AiService,
+    private readonly mail: MailService,
   ) {}
 
   /** Liveness: the process is up. */
@@ -44,6 +48,17 @@ export class HealthController {
   /** Public capability flags the web app uses to adapt its UI. */
   @Get('features')
   features() {
-    return { ai: this.ai.status, ask: this.ai.available, enrichment: this.ai.available, imageReading: this.ai.available };
+    return {
+      ai: this.ai.status,
+      ask: this.ai.available,
+      enrichment: this.ai.available,
+      imageReading: this.ai.available,
+      // Lets clients reject oversized files before uploading them.
+      maxUploadMb: env().MAX_UPLOAD_MB,
+      // Sign-in providers configured on this server; the web app shows only these buttons.
+      oauth: enabledProviders(),
+      // Whether verification and password-reset emails can be sent.
+      email: this.mail.available,
+    };
   }
 }

@@ -26,7 +26,7 @@ let QueueService = class QueueService {
         await this.queue.add(opts.reembedOnly ? 'reembed' : 'ingest', { contentId, reembedOnly: opts.reembedOnly }, {
             jobId: `${opts.reembedOnly ? 'reembed' : 'ingest'}-${contentId}-${Date.now()}`,
             attempts: 3,
-            backoff: { type: 'exponential', delay: 5000 },
+            backoff: { type: 'exponential', delay: 10_000, jitter: 0.5 },
             removeOnComplete: 200,
             removeOnFail: 500,
         });
@@ -39,6 +39,10 @@ let QueueService = class QueueService {
         catch {
             return false;
         }
+    }
+    async pendingContentIds() {
+        const jobs = await this.queue.getJobs(['waiting', 'active', 'delayed', 'prioritized', 'paused', 'waiting-children'], 0, -1);
+        return new Set(jobs.filter(Boolean).map((j) => j.data.contentId));
     }
     async counts() {
         return this.queue.getJobCounts('waiting', 'active', 'failed', 'delayed');

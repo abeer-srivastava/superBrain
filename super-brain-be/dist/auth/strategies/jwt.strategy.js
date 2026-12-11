@@ -28,11 +28,13 @@ let JwtStrategy = class JwtStrategy extends (0, passport_1.PassportStrategy)(pas
         this.userService = userService;
     }
     async validate(payload) {
+        if (payload.aud !== undefined || !payload.sub)
+            throw new common_1.UnauthorizedException('Your session has expired. Please sign in again.');
         const user = await this.userService.findById(payload.sub);
         if (!user || (user.tokenVersion ?? 0) !== (payload.tv ?? 0)) {
             throw new common_1.UnauthorizedException('Your session has expired. Please sign in again.');
         }
-        return { userId: user._id.toString(), username: user.username };
+        return { userId: user._id.toString(), username: user.username, issuedAt: payload.iat };
     }
 };
 exports.JwtStrategy = JwtStrategy;

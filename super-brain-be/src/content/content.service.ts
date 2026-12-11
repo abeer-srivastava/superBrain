@@ -6,6 +6,7 @@ import type { ListContentQuery, UpdateContentDto } from './dto/content.dto';
 import { VectorService } from '../vector/vector.service';
 import { StorageService } from '../storage/storage.service';
 import { assertObjectId } from '../common/http/validation';
+import { EventsService } from '../events/events.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -31,10 +32,13 @@ export class ContentService {
     @InjectModel(Content.name) private readonly model: Model<Content>,
     private readonly vectors: VectorService,
     private readonly storage: StorageService,
+    private readonly events: EventsService,
   ) {}
 
-  create(data: Omit<Partial<Content>, 'userId'> & { userId: string }): Promise<ContentDocument> {
-    return this.model.create({ ...data, userId: new Types.ObjectId(data.userId) });
+  async create(data: Omit<Partial<Content>, 'userId'> & { userId: string }): Promise<ContentDocument> {
+    const doc = await this.model.create({ ...data, userId: new Types.ObjectId(data.userId) });
+    this.events.publish(data.userId, { id: doc._id.toString(), status: doc.status });
+    return doc;
   }
 
   async list(userId: string, q: ListContentQuery) {
@@ -97,11 +101,18 @@ export class ContentService {
       )
       .select('-filePath')
       .exec();
+    if (updated) this.events.publish(userId, { id, status: updated.status });
     return updated!;
   }
 
-  setInternal(id: string, updates: Record<string, unknown>) {
-    return this.model.updateOne({ _id: id }, updates).exec();
+  /** System writes (ingestion, reprocessing). Announces the change to the owner's open tabs. */
+  async setInternal(id: string, updates: Record<string, unknown>) {
+    const doc = await this.model
+      .findOneAndUpdate({ _id: id }, updates, { returnDocument: 'after', projection: { userId: 1, status: 1 } })
+      .lean()
+      .exec();
+    if (doc) this.events.publish(doc.userId.toString(), { id, status: doc.status });
+    return { matchedCount: doc ? 1 : 0 };
   }
 
   markViewed(id: string, userId: string) {
@@ -111,6 +122,7 @@ export class ContentService {
   async delete(id: string, userId: string) {
     const doc = await this.findOwned(id, userId, { withFile: true });
     await this.model.deleteOne({ _id: doc._id, userId: doc.userId }).exec();
+    this.events.publish(userId, { id, deleted: true });
     // Best-effort cleanup — ownership was already verified above.
     await this.vectors.deleteByContent(id, userId).catch((e) => this.logger.warn(`Vector cleanup failed for ${id}: ${e.message}`));
     if (doc.filePath) await this.storage.remove(doc.filePath);

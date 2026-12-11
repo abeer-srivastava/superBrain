@@ -5,6 +5,7 @@ import { ConversationService } from '../search/conversation.service';
 import { ShareService } from '../share/share.service';
 import { VectorService } from '../vector/vector.service';
 import { StorageService } from '../storage/storage.service';
+import { AuthTokenService } from '../auth/tokens/auth-token.service';
 
 @Injectable()
 export class AccountService {
@@ -17,6 +18,7 @@ export class AccountService {
     private readonly share: ShareService,
     private readonly vectors: VectorService,
     private readonly storage: StorageService,
+    private readonly authTokens: AuthTokenService,
   ) {}
 
   async export(userId: string) {
@@ -48,6 +50,7 @@ export class AccountService {
     await this.storage.removeUser(userId);
     await this.content.deleteAllForUser(userId);
     await this.conversations.deleteAllForUser(userId);
+    await this.authTokens.revokeAll(userId);
     await this.users.deleteById(userId);
     this.logger.log(`Deleted account ${userId} and all associated data`);
   }

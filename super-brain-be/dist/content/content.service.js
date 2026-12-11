@@ -21,6 +21,7 @@ const content_schema_1 = require("./schemas/content.schema");
 const vector_service_1 = require("../vector/vector.service");
 const storage_service_1 = require("../storage/storage.service");
 const validation_1 = require("../common/http/validation");
+const events_service_1 = require("../events/events.service");
 const DAY = 24 * 60 * 60 * 1000;
 function seededRandom(seed) {
     let h = 1779033703 ^ seed.length;
@@ -38,14 +39,18 @@ let ContentService = ContentService_1 = class ContentService {
     model;
     vectors;
     storage;
+    events;
     logger = new common_1.Logger(ContentService_1.name);
-    constructor(model, vectors, storage) {
+    constructor(model, vectors, storage, events) {
         this.model = model;
         this.vectors = vectors;
         this.storage = storage;
+        this.events = events;
     }
-    create(data) {
-        return this.model.create({ ...data, userId: new mongoose_2.Types.ObjectId(data.userId) });
+    async create(data) {
+        const doc = await this.model.create({ ...data, userId: new mongoose_2.Types.ObjectId(data.userId) });
+        this.events.publish(data.userId, { id: doc._id.toString(), status: doc.status });
+        return doc;
     }
     async list(userId, q) {
         const filter = { userId: new mongoose_2.Types.ObjectId(userId) };
@@ -105,10 +110,18 @@ let ContentService = ContentService_1 = class ContentService {
             .findOneAndUpdate({ _id: doc._id, userId: doc.userId }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { returnDocument: 'after' })
             .select('-filePath')
             .exec();
+        if (updated)
+            this.events.publish(userId, { id, status: updated.status });
         return updated;
     }
-    setInternal(id, updates) {
-        return this.model.updateOne({ _id: id }, updates).exec();
+    async setInternal(id, updates) {
+        const doc = await this.model
+            .findOneAndUpdate({ _id: id }, updates, { returnDocument: 'after', projection: { userId: 1, status: 1 } })
+            .lean()
+            .exec();
+        if (doc)
+            this.events.publish(doc.userId.toString(), { id, status: doc.status });
+        return { matchedCount: doc ? 1 : 0 };
     }
     markViewed(id, userId) {
         return this.model.updateOne({ _id: id, userId: new mongoose_2.Types.ObjectId(userId) }, { lastViewedAt: new Date() }).exec();
@@ -116,6 +129,7 @@ let ContentService = ContentService_1 = class ContentService {
     async delete(id, userId) {
         const doc = await this.findOwned(id, userId, { withFile: true });
         await this.model.deleteOne({ _id: doc._id, userId: doc.userId }).exec();
+        this.events.publish(userId, { id, deleted: true });
         await this.vectors.deleteByContent(id, userId).catch((e) => this.logger.warn(`Vector cleanup failed for ${id}: ${e.message}`));
         if (doc.filePath)
             await this.storage.remove(doc.filePath);
@@ -230,6 +244,7 @@ exports.ContentService = ContentService = ContentService_1 = __decorate([
     __param(0, (0, mongoose_1.InjectModel)(content_schema_1.Content.name)),
     __metadata("design:paramtypes", [mongoose_2.Model,
         vector_service_1.VectorService,
-        storage_service_1.StorageService])
+        storage_service_1.StorageService,
+        events_service_1.EventsService])
 ], ContentService);
 //# sourceMappingURL=content.service.js.map

@@ -42,7 +42,8 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AuthService = exports.SESSION_COOKIE = void 0;
+exports.AuthService = exports.RECENT_AUTH_SECONDS = exports.SESSION_COOKIE = void 0;
+exports.isRecentAuth = isRecentAuth;
 const common_1 = require("@nestjs/common");
 const jwt_1 = require("@nestjs/jwt");
 const bcrypt = __importStar(require("bcrypt"));
@@ -51,6 +52,10 @@ const env_1 = require("../config/env");
 exports.SESSION_COOKIE = 'sb_session';
 const BCRYPT_ROUNDS = 12;
 const DUMMY_HASH = bcrypt.hashSync('superbrain-timing-equaliser', 10);
+exports.RECENT_AUTH_SECONDS = 10 * 60;
+function isRecentAuth(issuedAt, now = Date.now()) {
+    return !!issuedAt && now / 1000 - issuedAt <= exports.RECENT_AUTH_SECONDS;
+}
 let AuthService = class AuthService {
     userService;
     jwtService;
@@ -86,9 +91,10 @@ let AuthService = class AuthService {
     }
     async verifyPassword(userId, password) {
         const user = await this.userService.findByIdWithSecret(userId);
-        if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+        if (!user?.passwordHash)
+            throw new common_1.UnauthorizedException('This account doesn’t have a password yet');
+        if (!(await bcrypt.compare(password, user.passwordHash)))
             throw new common_1.UnauthorizedException('Incorrect password');
-        }
         return user;
     }
     hashPassword(password) {

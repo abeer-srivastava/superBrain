@@ -17,6 +17,17 @@ export interface JwtPayload {
   sub: string;
   username: string;
   tv: number;
+  /** Set by jsonwebtoken: when this session was issued (seconds). */
+  iat?: number;
+  /** Session tokens never carry an audience; other signed tokens (OAuth state) always do. */
+  aud?: string | string[];
+}
+
+/** How recently someone must have signed in to do sensitive things without a password. */
+export const RECENT_AUTH_SECONDS = 10 * 60;
+
+export function isRecentAuth(issuedAt: number | undefined, now = Date.now()) {
+  return !!issuedAt && now / 1000 - issuedAt <= RECENT_AUTH_SECONDS;
 }
 
 @Injectable()
@@ -52,9 +63,8 @@ export class AuthService {
 
   async verifyPassword(userId: string, password: string): Promise<UserDocument> {
     const user = await this.userService.findByIdWithSecret(userId);
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-      throw new UnauthorizedException('Incorrect password');
-    }
+    if (!user?.passwordHash) throw new UnauthorizedException('This account doesn’t have a password yet');
+    if (!(await bcrypt.compare(password, user.passwordHash))) throw new UnauthorizedException('Incorrect password');
     return user;
   }
 

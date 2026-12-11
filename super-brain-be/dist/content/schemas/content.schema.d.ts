@@ -212,7 +212,7 @@ export declare const ContentSchema: import("mongoose").Schema<Content, import("m
     }, "id"> & {
         id: string;
     }> | undefined;
-    status?: import("mongoose").SchemaDefinitionProperty<"processing" | "ready" | "failed", Content, import("mongoose").Document<unknown, {}, Content, {
+    status?: import("mongoose").SchemaDefinitionProperty<"ready" | "processing" | "failed", Content, import("mongoose").Document<unknown, {}, Content, {
         id: string;
     }, import("mongoose").DefaultSchemaOptions> & Omit<Content & {
         _id: Types.ObjectId;

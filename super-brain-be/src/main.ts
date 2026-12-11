@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { allowedOrigins, env } from './config/env';
 import { installQdrantDnsCache } from './common/bootstrap/dns-cache';
+import { REQUEST_ID_HEADER, requestIdMiddleware } from './common/http/request-id';
 import { AppModule } from './app.module';
 
 export async function createApp() {
@@ -17,8 +18,16 @@ export async function createApp() {
   const trust = config.TRUST_PROXY;
   app.set('trust proxy', trust === 'false' ? false : /^\d+$/.test(trust) ? Number(trust) : trust);
   app.disable('x-powered-by');
+  app.use(requestIdMiddleware);
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(cookieParser());
+  // API responses are per-user and change constantly: never let a browser or
+  // proxy reuse one. Routes that are safe to cache (uploaded files, SSE) set
+  // their own Cache-Control, which overrides this default.
+  app.use((_req: unknown, res: { setHeader(name: string, value: string): void }, next: () => void) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
   app.useBodyParser('json', { limit: '1mb' });
   app.setGlobalPrefix('api/v1');
 
@@ -27,7 +36,8 @@ export async function createApp() {
     origin: origins.length > 0 ? origins : true,
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', REQUEST_ID_HEADER],
+    exposedHeaders: [REQUEST_ID_HEADER],
   });
 
   app.enableShutdownHooks();

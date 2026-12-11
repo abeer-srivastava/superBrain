@@ -139,6 +139,7 @@ exports.Content = Content = __decorate([
 ], Content);
 exports.ContentSchema = mongoose_1.SchemaFactory.createForClass(Content);
 exports.ContentSchema.index({ userId: 1, createdAt: -1 });
+exports.ContentSchema.index({ updatedAt: 1 }, { name: 'processing_by_age', partialFilterExpression: { status: 'processing' } });
 exports.ContentSchema.index({ title: 'text', tags: 'text', summary: 'text', annotation: 'text', extractedText: 'text' }, {
     name: 'content_fulltext',
     weights: { title: 10, tags: 6, summary: 4, annotation: 3, extractedText: 1 },

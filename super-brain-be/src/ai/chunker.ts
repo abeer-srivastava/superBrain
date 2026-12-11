@@ -52,6 +52,8 @@ export function chunkText(text: string, maxWords = 180, overlapWords = 30): stri
 export function cleanText(input: string, maxWords = 100_000): string {
   let text = input
     .replace(/\0/g, '')
+    // Stripping control characters is the point of this regex.
+    // eslint-disable-next-line no-control-regex
     .replace(/[\x01-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+/g, ' ')

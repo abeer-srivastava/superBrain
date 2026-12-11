@@ -44,6 +44,28 @@ const EnvSchema = z
     UPLOAD_DIR: z.string().default('uploads'),
     MAX_UPLOAD_MB: z.coerce.number().positive().max(100).default(15),
 
+    /**
+     * Public origin of the web app (e.g. https://superbrain.example.com).
+     * OAuth redirect URIs are built from it. Defaults to the local dev web
+     * app (http://localhost:3001); required in production when OAuth is on.
+     * Deliberately not guessed from ALLOWED_ORIGINS, which may list the API itself.
+     */
+    PUBLIC_APP_URL: z.string().url().optional(),
+
+    // ── Sign in with Google / GitHub (each is enabled when both values are set) ──
+    GOOGLE_CLIENT_ID: z.string().optional(),
+    GOOGLE_CLIENT_SECRET: z.string().optional(),
+    GITHUB_CLIENT_ID: z.string().optional(),
+    GITHUB_CLIENT_SECRET: z.string().optional(),
+
+    // ── Email (verification, password reset, security notices) ──
+    /** SMTP connection URL, e.g. smtps://USER:PASS@smtp.example.com:465. Without it, email is off in production and logged in development. */
+    SMTP_URL: z.string().optional(),
+    /** Sender, e.g. "SuperBrain <no-reply@example.com>". Required with SMTP_URL. */
+    MAIL_FROM: z.string().optional(),
+    /** Development/test only: also write each email as a JSON file here (end-to-end tests read links from it). */
+    MAIL_OUTBOX_DIR: z.string().optional(),
+
     /** Allow the link fetcher to reach private network addresses (dev only). */
     ALLOW_PRIVATE_FETCH: z
       .string()
@@ -51,6 +73,31 @@ const EnvSchema = z
       .transform((v) => v === 'true'),
   })
   .superRefine((env, ctx) => {
+    for (const p of ['GOOGLE', 'GITHUB'] as const) {
+      const id = env[`${p}_CLIENT_ID`];
+      const secret = env[`${p}_CLIENT_SECRET`];
+      if (!!id !== !!secret) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [id ? `${p}_CLIENT_SECRET` : `${p}_CLIENT_ID`],
+          message: `Set both ${p}_CLIENT_ID and ${p}_CLIENT_SECRET to enable ${p === 'GOOGLE' ? 'Google' : 'GitHub'} sign-in, or neither`,
+        });
+      }
+    }
+    const oauthOn = !!(env.GOOGLE_CLIENT_ID || env.GITHUB_CLIENT_ID);
+    if (env.NODE_ENV === 'production' && oauthOn && !env.PUBLIC_APP_URL?.startsWith('https://')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PUBLIC_APP_URL'],
+        message: 'PUBLIC_APP_URL must be set to the https:// origin of the web app when Google or GitHub sign-in is enabled in production',
+      });
+    }
+    if (env.SMTP_URL && !env.MAIL_FROM) {
+      ctx.addIssue({ code: 'custom', path: ['MAIL_FROM'], message: 'MAIL_FROM must be set when SMTP_URL is set (e.g. "SuperBrain <no-reply@example.com>")' });
+    }
+    if (env.NODE_ENV === 'production' && env.MAIL_OUTBOX_DIR) {
+      ctx.addIssue({ code: 'custom', path: ['MAIL_OUTBOX_DIR'], message: 'MAIL_OUTBOX_DIR writes emails (with live links) to disk and must not be used in production' });
+    }
     const secret = env.JWT_SECRET ?? '';
     if (env.NODE_ENV === 'production') {
       if (secret.length < 32 || secret.startsWith('change-this')) {
@@ -104,4 +151,9 @@ export function allowedOrigins(): string[] {
     .split(',')
     .map((o) => o.trim().replace(/\/$/, ''))
     .filter(Boolean);
+}
+
+/** Origin of the web app, used to build OAuth redirect URIs. */
+export function publicAppUrl(): string {
+  return (env().PUBLIC_APP_URL ?? 'http://localhost:3001').replace(/\/$/, '');
 }

@@ -25,6 +25,36 @@ let UserService = class UserService {
     create(data) {
         return this.userModel.create(data);
     }
+    createFromIdentity(data) {
+        return this.userModel.create({
+            email: data.email,
+            username: data.username,
+            displayName: data.displayName,
+            emailVerified: true,
+            identities: [{ ...data.identity, linkedAt: new Date() }],
+        });
+    }
+    findByIdentity(provider, providerId) {
+        return this.userModel.findOne({ identities: { $elemMatch: { provider, providerId } } }).select('+passwordHash').exec();
+    }
+    addIdentity(userId, identity) {
+        return this.userModel
+            .findOneAndUpdate({ _id: userId, 'identities.provider': { $ne: identity.provider } }, { $push: { identities: { ...identity, linkedAt: new Date() } } }, { returnDocument: 'after' })
+            .select('+passwordHash')
+            .exec();
+    }
+    removeIdentity(userId, provider) {
+        return this.userModel
+            .findByIdAndUpdate(userId, { $pull: { identities: { provider } } }, { returnDocument: 'after' })
+            .select('+passwordHash')
+            .exec();
+    }
+    markEmailVerified(userId) {
+        return this.userModel.findByIdAndUpdate(userId, { $set: { emailVerified: true } }, { returnDocument: 'after' }).select('+passwordHash').exec();
+    }
+    async usernameTaken(username) {
+        return !!(await this.userModel.exists({ username }));
+    }
     findByUsername(username) {
         return this.userModel.findOne({ username }).exec();
     }
@@ -47,6 +77,7 @@ let UserService = class UserService {
         const { $inc, ...set } = updates;
         return this.userModel
             .findByIdAndUpdate(id, { $set: set, ...($inc ? { $inc } : {}) }, { returnDocument: 'after' })
+            .select('+passwordHash')
             .exec();
     }
     async bumpTokenVersion(id) {
@@ -62,6 +93,9 @@ let UserService = class UserService {
             email: user.email,
             displayName: user.displayName ?? null,
             createdAt: user.createdAt,
+            emailVerified: !!user.emailVerified,
+            ...(user.isSelected('passwordHash') ? { hasPassword: !!user.passwordHash } : {}),
+            identities: (user.identities ?? []).map((i) => ({ provider: i.provider, email: i.email ?? null, linkedAt: i.linkedAt })),
         };
     }
 };

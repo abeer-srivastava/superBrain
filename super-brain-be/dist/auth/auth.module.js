@@ -9,12 +9,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthModule = void 0;
 const common_1 = require("@nestjs/common");
 const jwt_1 = require("@nestjs/jwt");
+const mongoose_1 = require("@nestjs/mongoose");
+const auth_token_schema_1 = require("./tokens/auth-token.schema");
+const auth_token_service_1 = require("./tokens/auth-token.service");
+const recovery_service_1 = require("./recovery.service");
 const passport_1 = require("@nestjs/passport");
 const auth_service_1 = require("./auth.service");
 const auth_controller_1 = require("./auth.controller");
 const user_module_1 = require("../user/user.module");
 const jwt_strategy_1 = require("./strategies/jwt.strategy");
 const env_1 = require("../config/env");
+const oauth_service_1 = require("./oauth/oauth.service");
+const oauth_controller_1 = require("./oauth/oauth.controller");
 let AuthModule = class AuthModule {
 };
 exports.AuthModule = AuthModule;
@@ -23,6 +29,7 @@ exports.AuthModule = AuthModule = __decorate([
         imports: [
             user_module_1.UserModule,
             passport_1.PassportModule,
+            mongoose_1.MongooseModule.forFeature([{ name: auth_token_schema_1.AuthToken.name, schema: auth_token_schema_1.AuthTokenSchema }]),
             jwt_1.JwtModule.registerAsync({
                 useFactory: () => ({
                     secret: (0, env_1.env)().JWT_SECRET,
@@ -30,9 +37,9 @@ exports.AuthModule = AuthModule = __decorate([
                 }),
             }),
         ],
-        providers: [auth_service_1.AuthService, jwt_strategy_1.JwtStrategy],
-        controllers: [auth_controller_1.AuthController],
-        exports: [auth_service_1.AuthService],
+        providers: [auth_service_1.AuthService, jwt_strategy_1.JwtStrategy, oauth_service_1.OAuthService, auth_token_service_1.AuthTokenService, recovery_service_1.RecoveryService],
+        controllers: [auth_controller_1.AuthController, oauth_controller_1.OAuthController],
+        exports: [auth_service_1.AuthService, auth_token_service_1.AuthTokenService, recovery_service_1.RecoveryService],
     })
 ], AuthModule);
 //# sourceMappingURL=auth.module.js.map

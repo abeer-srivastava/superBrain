@@ -27,8 +27,9 @@ export const SigninSchema = z
   .refine((v) => v.identifier || v.username, { message: 'Enter your username or email', path: ['identifier'] })
   .transform((v) => ({ identifier: (v.identifier ?? v.username)!, password: v.password }));
 
+/** `currentPassword` is required whenever the account already has one (checked in the controller). */
 export const ChangePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
+  currentPassword: z.string().max(200).optional(),
   newPassword: password,
 });
 
@@ -36,8 +37,23 @@ export const UpdateProfileSchema = z.object({
   displayName: z.string().trim().max(60).nullable().optional(),
 });
 
+/** Password accounts confirm with their password; passwordless ones type their username after a recent sign-in. */
 export const DeleteAccountSchema = z.object({
-  password: z.string().min(1, 'Confirm with your password'),
+  password: z.string().max(200).optional(),
+  confirm: z.string().max(100).optional(),
+});
+
+export const ForgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address'),
+});
+
+export const ResetPasswordSchema = z.object({
+  token: z.string().min(1).max(200),
+  newPassword: password,
+});
+
+export const VerifyEmailSchema = z.object({
+  token: z.string().min(1).max(200),
 });
 
 export type SignupDto = z.infer<typeof SignupSchema>;

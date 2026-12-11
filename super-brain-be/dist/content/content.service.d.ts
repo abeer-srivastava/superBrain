@@ -3,12 +3,14 @@ import { Content, ContentDocument } from './schemas/content.schema';
 import type { ListContentQuery, UpdateContentDto } from './dto/content.dto';
 import { VectorService } from '../vector/vector.service';
 import { StorageService } from '../storage/storage.service';
+import { EventsService } from '../events/events.service';
 export declare class ContentService {
     private readonly model;
     private readonly vectors;
     private readonly storage;
+    private readonly events;
     private readonly logger;
-    constructor(model: Model<Content>, vectors: VectorService, storage: StorageService);
+    constructor(model: Model<Content>, vectors: VectorService, storage: StorageService, events: EventsService);
     create(data: Omit<Partial<Content>, 'userId'> & {
         userId: string;
     }): Promise<ContentDocument>;
@@ -49,7 +51,9 @@ export declare class ContentService {
     } & {
         id: string;
     }>;
-    setInternal(id: string, updates: Record<string, unknown>): Promise<import("mongoose").UpdateWriteOpResult>;
+    setInternal(id: string, updates: Record<string, unknown>): Promise<{
+        matchedCount: number;
+    }>;
     markViewed(id: string, userId: string): Promise<import("mongoose").UpdateWriteOpResult>;
     delete(id: string, userId: string): Promise<void>;
     stats(userId: string): Promise<{

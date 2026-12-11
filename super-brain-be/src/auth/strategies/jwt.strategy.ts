@@ -24,10 +24,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<AuthUser> {
+    // Other tokens signed with the same secret (e.g. OAuth state) carry an audience and must never act as a session.
+    if (payload.aud !== undefined || !payload.sub) throw new UnauthorizedException('Your session has expired. Please sign in again.');
     const user = await this.userService.findById(payload.sub);
     if (!user || (user.tokenVersion ?? 0) !== (payload.tv ?? 0)) {
       throw new UnauthorizedException('Your session has expired. Please sign in again.');
     }
-    return { userId: user._id.toString(), username: user.username };
+    return { userId: user._id.toString(), username: user.username, issuedAt: payload.iat };
   }
 }

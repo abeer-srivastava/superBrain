@@ -77,6 +77,8 @@ export class Content {
 export const ContentSchema = SchemaFactory.createForClass(Content);
 
 ContentSchema.index({ userId: 1, createdAt: -1 });
+// Lets the stuck-processing sweeper find stale items without a collection scan.
+ContentSchema.index({ updatedAt: 1 }, { name: 'processing_by_age', partialFilterExpression: { status: 'processing' } });
 ContentSchema.index(
   { title: 'text', tags: 'text', summary: 'text', annotation: 'text', extractedText: 'text' },
   {

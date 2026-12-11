@@ -43,8 +43,8 @@ export declare const ListContentQuerySchema: z.ZodObject<{
         false: "false";
     }>>, z.ZodTransform<boolean | undefined, "true" | "false" | undefined>>;
     status: z.ZodOptional<z.ZodEnum<{
-        processing: "processing";
         ready: "ready";
+        processing: "processing";
         failed: "failed";
     }>>;
     cursor: z.ZodOptional<z.ZodString>;
