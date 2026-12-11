@@ -32,12 +32,19 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+export type OAuthProvider = "google" | "github";
+
 export interface User {
   id: string;
   username: string;
   email: string;
   displayName: string | null;
   createdAt: string;
+  /** Whether the user has confirmed they own `email` (via an emailed link or a provider). */
+  emailVerified?: boolean;
+  /** Whether a password is set (accounts created with Google/GitHub start without one). */
+  hasPassword?: boolean;
+  identities?: { provider: OAuthProvider; email: string | null; linkedAt: string }[];
 }
 
 export interface Stats {
@@ -106,6 +113,12 @@ export interface Features {
   ask: boolean;
   enrichment: boolean;
   imageReading: boolean;
+  /** Server upload limit in MB (older servers omit it). */
+  maxUploadMb?: number;
+  /** Sign-in providers configured on the server. */
+  oauth?: OAuthProvider[];
+  /** Whether the server can send verification and password-reset emails. */
+  email?: boolean;
 }
 
 export interface PublicItem {

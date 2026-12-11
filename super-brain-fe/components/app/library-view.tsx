@@ -11,7 +11,7 @@ import { compactNumber, greeting, KIND_PLURAL } from "@/lib/format";
 import type { ContentKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { EmptyState, KindDot } from "@/components/ui/misc";
+import { EmptyState, ErrorState, KindDot } from "@/components/ui/misc";
 import { CaptureBar, type CaptureBarHandle } from "./capture-bar";
 import { ItemCard, ItemCardSkeleton } from "./item-card";
 import { useShell } from "./shell";
@@ -42,7 +42,7 @@ export function LibraryView() {
   const { user } = useMe();
   const { data: stats } = useStats();
   const { data: resurfaced } = useResurfaced();
-  const { items, isLoading, hasMore, loadMore, isValidating, size } = useLibrary({ type, tag, favorite });
+  const { items, isLoading, hasMore, loadMore, isValidating, size, error, mutate } = useLibrary({ type, tag, favorite });
   const capture = useRef<CaptureBarHandle>(null);
   const { openPalette } = useShell();
 
@@ -56,9 +56,9 @@ export function LibraryView() {
     router.replace("/library", { scroll: false });
     api.content
       .createLink(link)
-      .then(() => {
+      .then((created) => {
         toast.success("Saved", { description: "Reading it now. It’ll be searchable in a moment." });
-        refresh();
+        void refresh({ upsert: created });
       })
       .catch((e) => toast.error(e instanceof ApiError ? e.message : "Could not save that link"));
   }, [params, router, refresh]);
@@ -171,6 +171,8 @@ export function LibraryView() {
               <ItemCardSkeleton key={i} />
             ))}
           </div>
+        ) : error && items.length === 0 ? (
+          <ErrorState title="Couldn’t load your library" error={error} onRetry={() => void mutate()} />
         ) : items.length === 0 ? (
           filtered ? (
             <EmptyState icon={<BookOpen className="size-8" strokeWidth={1.5} />} title="Nothing here yet">
@@ -189,6 +191,11 @@ export function LibraryView() {
           )
         ) : (
           <>
+            {error && (
+              <div className="mb-4">
+                <ErrorState compact error={error} onRetry={() => void mutate()} />
+              </div>
+            )}
             <div className="columns-1 gap-4 sm:columns-2 xl:columns-3">
               {items.map((item) => (
                 <ItemCard key={item._id} item={item} />

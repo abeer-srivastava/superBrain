@@ -55,16 +55,17 @@ export const CaptureBar = forwardRef<CaptureBarHandle>(function CaptureBar(_, re
     if (!hasText || busy) return;
     setBusy(true);
     try {
+      let created;
       if (isUrl) {
-        await api.content.createLink(body, { tags });
+        created = await api.content.createLink(body, { tags });
         toast.success("Saved", { description: `Reading ${hostname(body.startsWith("http") ? body : `https://${body}`)}. It'll be searchable in a moment.` });
       } else {
-        await api.content.createNote(body, { tags });
+        created = await api.content.createNote(body, { tags });
         toast.success("Note saved");
       }
       setValue("");
       requestAnimationFrame(resize);
-      refresh();
+      void refresh({ upsert: created });
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not save that");
     } finally {

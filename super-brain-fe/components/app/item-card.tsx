@@ -40,7 +40,7 @@ export function ItemCard({ item, compact }: { item: Item; compact?: boolean }) {
     setRetrying(true);
     try {
       await api.content.reprocess(item._id);
-      refresh();
+      void refresh({ upsert: { ...item, status: "processing", error: undefined } });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Could not retry");
     } finally {

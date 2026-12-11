@@ -3,7 +3,7 @@
  * `/api/v1` proxy, so the httpOnly session cookie travels automatically and
  * no token is ever readable by page scripts.
  */
-import type { Item, Page, PublicBrain, Related, SearchHit, ShareState, Source, Stats, Thread, ThreadSummary, User, Features } from "./types";
+import type { Item, OAuthProvider, Page, PublicBrain, Related, SearchHit, ShareState, Source, Stats, Thread, ThreadSummary, User, Features } from "./types";
 
 export const API_BASE = "/api/v1";
 
@@ -12,6 +12,8 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public errors?: { path: string; message: string }[],
+    /** Server request id, for matching a failure to the server logs. */
+    public requestId?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -41,9 +43,42 @@ async function request<T>(path: string, init: RequestInit & { json?: unknown } =
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(res.status, data?.message || `Request failed (${res.status})`, data?.errors);
+    throw new ApiError(res.status, data?.message || `Request failed (${res.status})`, data?.errors, data?.requestId ?? res.headers.get("x-request-id") ?? undefined);
   }
   return data as T;
+}
+
+/**
+ * Multipart POST with upload progress. `fetch` can't report request-body
+ * progress, so this uses XMLHttpRequest with the same error semantics as `request`.
+ */
+function uploadRequest<T>(path: string, body: FormData, onProgress?: (fraction: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}/${path}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.responseType = "text";
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded / e.total);
+      };
+    }
+    xhr.onerror = () => reject(new ApiError(0, "Can't reach SuperBrain. Check your connection and try again."));
+    xhr.ontimeout = () => reject(new ApiError(0, "The upload timed out. Please try again."));
+    xhr.onload = () => {
+      let data: { message?: string; errors?: { path: string; message: string }[]; requestId?: string } = {};
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        /* non-JSON error page */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as T);
+      else if (xhr.status === 413) reject(new ApiError(413, data.message || "That file is too large."));
+      else reject(new ApiError(xhr.status, data.message || `Upload failed (${xhr.status})`, data.errors, data.requestId ?? xhr.getResponseHeader("x-request-id") ?? undefined));
+    };
+    xhr.send(body);
+  });
 }
 
 /** SWR fetcher. */
@@ -64,12 +99,23 @@ export const api = {
       request<{ user: User }>("auth/signup", { method: "POST", json: { username, email, password } }),
     signout: () => request<{ ok: true }>("auth/signout", { method: "POST" }),
     signoutAll: () => request<{ ok: true }>("auth/signout-all", { method: "POST" }),
+    /** Full-page navigation target that starts Google/GitHub sign-in (or connects it, with `link`). */
+    oauthStartUrl: (provider: OAuthProvider, opts: { next?: string; link?: boolean } = {}) =>
+      `${API_BASE}/auth/oauth/${provider}/start${qs({ next: opts.next, link: opts.link ? "1" : undefined })}`,
+    unlink: (provider: OAuthProvider) => request<{ user: User }>(`auth/oauth/${provider}`, { method: "DELETE" }),
+    forgotPassword: (email: string) => request<{ ok: true }>("auth/password/forgot", { method: "POST", json: { email } }),
+    /** Signs the user in on success. */
+    resetPassword: (token: string, newPassword: string) => request<{ user: User }>("auth/password/reset", { method: "POST", json: { token, newPassword } }),
+    verifyEmail: (token: string) => request<{ ok: true }>("auth/email/verify", { method: "POST", json: { token } }),
+    resendVerification: () => request<{ ok: true; alreadyVerified?: boolean }>("auth/email/resend", { method: "POST" }),
   },
   account: {
     update: (data: { displayName: string | null }) => request<{ user: User }>("account", { method: "PATCH", json: data }),
-    changePassword: (currentPassword: string, newPassword: string) =>
-      request<{ ok: true }>("account/password", { method: "POST", json: { currentPassword, newPassword } }),
-    delete: (password: string) => request<{ ok: true }>("account", { method: "DELETE", json: { password } }),
+    /** Omit `currentPassword` when setting a first password on a Google/GitHub account. */
+    changePassword: (currentPassword: string | undefined, newPassword: string) =>
+      request<{ ok: true }>("account/password", { method: "POST", json: { currentPassword: currentPassword || undefined, newPassword } }),
+    /** Password accounts confirm with `password`; passwordless ones with `confirm` (their username). */
+    delete: (confirmation: { password?: string; confirm?: string }) => request<{ ok: true }>("account", { method: "DELETE", json: confirmation }),
     exportUrl: `${API_BASE}/account/export`,
   },
   content: {
@@ -80,16 +126,17 @@ export const api = {
       request<Item>("content", { method: "POST", json: { type: "link", originalLink, ...extra } }),
     createNote: (extractedText: string, extra: { title?: string; tags?: string[] } = {}) =>
       request<Item>("content", { method: "POST", json: { type: "note", extractedText, ...extra } }),
-    upload: (file: File, extra: { title?: string; tags?: string[] } = {}) => {
+    upload: (file: File, extra: { title?: string; tags?: string[] } = {}, onProgress?: (fraction: number) => void) => {
       const form = new FormData();
       form.append("file", file);
       if (extra.title) form.append("title", extra.title);
       if (extra.tags?.length) form.append("tags", extra.tags.join(","));
-      return request<Item>("content/upload", { method: "POST", body: form });
+      return uploadRequest<Item>("content/upload", form, onProgress);
     },
     update: (id: string, data: Partial<Pick<Item, "title" | "tags" | "favorite" | "isPrivate" | "extractedText">> & { annotation?: string | null }) =>
       request<Item>(`content/${id}`, { method: "PATCH", json: data }),
-    remove: (id: string) => request<{ ok: true }>(`content/${id}`, { method: "DELETE" }),
+    /** `keepalive` lets the request finish even if the page is closing. */
+    remove: (id: string, opts: { keepalive?: boolean } = {}) => request<{ ok: true }>(`content/${id}`, { method: "DELETE", keepalive: opts.keepalive }),
     reprocess: (id: string) => request<{ status: string }>(`content/${id}/reprocess`, { method: "POST" }),
     reindex: () => request<{ queued: number }>("content/reindex", { method: "POST" }),
     fileUrl: (id: string) => `${API_BASE}/content/${id}/file`,

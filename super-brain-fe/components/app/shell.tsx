@@ -5,7 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Menu as MenuIcon, UploadCloud, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { useFeatures, useMe, useRefreshLibrary } from "@/lib/hooks";
+import { useApplyLibraryChange, useClearCache, useFeatures, useMe, useRefreshLibrary } from "@/lib/hooks";
+import { useLiveUpdates } from "@/lib/live";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -26,28 +27,41 @@ export function useShell() {
 }
 
 const ACCEPTED = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif"];
+/** Matches the server default; the real limit comes from /health/features. */
+const DEFAULT_MAX_UPLOAD_MB = 15;
+const UPLOAD_CONCURRENCY = 2;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, error, isLoading } = useMe();
   const features = useFeatures();
+  useLiveUpdates(!!user);
   const refresh = useRefreshLibrary();
+  const applyChange = useApplyLibraryChange();
+  const clearCache = useClearCache();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteInitial, setPaletteInitial] = useState("");
-  const [mobileNav, setMobileNav] = useState(false);
+  // The path the mobile nav was opened on; navigating anywhere closes it.
+  const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
+  const mobileNav = mobileNavPath === pathname;
+  const setMobileNav = (open: boolean) => setMobileNavPath(open ? pathname : null);
   const [dragging, setDragging] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [verifyDismissed, setVerifyDismissed] = useState(false);
+  const [resending, setResending] = useState(false);
   const dragDepth = useRef(0);
 
   // Expired/invalid session: clear the cookie and go to sign-in.
   useEffect(() => {
     if (error instanceof ApiError && error.status === 401) {
-      api.auth.signout().finally(() => router.replace(`/signin?next=${encodeURIComponent(pathname)}`));
+      api.auth.signout().finally(() => {
+        clearCache();
+        router.replace(`/signin?next=${encodeURIComponent(pathname)}`);
+      });
     }
-  }, [error, pathname, router]);
-
-  useEffect(() => setMobileNav(false), [pathname]);
+  }, [error, pathname, router, clearCache]);
 
   const openPalette = useCallback((initial = "") => {
     setPaletteInitial(initial);
@@ -68,20 +82,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
-      const valid = files.filter((f) => ACCEPTED.includes(f.type));
-      if (valid.length < files.length) toast.error("Some files were skipped. SuperBrain accepts PDFs and images.");
-      for (const file of valid) {
+      const maxMb = features?.maxUploadMb ?? DEFAULT_MAX_UPLOAD_MB;
+      const wrongType = files.filter((f) => !ACCEPTED.includes(f.type));
+      const tooBig = files.filter((f) => ACCEPTED.includes(f.type) && f.size > maxMb * 1024 * 1024);
+      const valid = files.filter((f) => ACCEPTED.includes(f.type) && f.size <= maxMb * 1024 * 1024);
+      if (wrongType.length) toast.error(`${plural(wrongType.length, "file")} skipped. SuperBrain accepts PDFs and images.`);
+      if (tooBig.length) {
+        toast.error(`${tooBig.length === 1 ? tooBig[0].name : plural(tooBig.length, "file")} over the ${maxMb} MB limit`, {
+          description: "Try compressing it, or split a long PDF into parts.",
+        });
+      }
+      if (!valid.length) return;
+
+      const uploadOne = async (file: File) => {
         const id = toast.loading(`Uploading ${file.name}…`);
+        let shown = -1;
         try {
-          await api.content.upload(file);
+          const item = await api.content.upload(file, {}, (fraction) => {
+            const pct = Math.floor(fraction * 100);
+            if (pct === shown) return;
+            shown = pct;
+            toast.loading(pct >= 100 ? `Saving ${file.name}…` : `Uploading ${file.name}… ${pct}%`, { id });
+          });
+          // Show each file as soon as it's stored; one revalidation at the end.
+          applyChange({ upsert: item });
           toast.success(`Saved ${file.name}`, { id, description: "Reading it now. It will be searchable in a moment." });
         } catch (e) {
-          toast.error(e instanceof ApiError ? e.message : "Upload failed", { id });
+          toast.error(e instanceof ApiError ? e.message : "Upload failed", { id, description: file.name });
         }
-      }
-      if (valid.length) refresh();
+      };
+
+      // A few at a time: faster than one by one, without flooding the server.
+      const queue = [...valid];
+      const worker = async () => {
+        for (let file = queue.shift(); file; file = queue.shift()) await uploadOne(file);
+      };
+      await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, worker));
+      void refresh();
     },
-    [refresh],
+    [refresh, applyChange, features?.maxUploadMb],
   );
 
   // Drop files anywhere in the app to save them.
@@ -114,6 +153,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const aiOff = features && features.ai !== "ok" && !bannerDismissed;
+  const needsVerify = user.emailVerified === false && features?.email && !verifyDismissed;
+  const resendVerification = async () => {
+    setResending(true);
+    try {
+      const r = await api.auth.resendVerification();
+      toast.success(r.alreadyVerified ? "Your email is already confirmed" : "Confirmation link sent", { description: r.alreadyVerified ? undefined : `Check ${user.email}.` });
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Could not send the link");
+    } finally {
+      setResending(false);
+    }
+  };
 
   return (
     <ShellContext.Provider value={{ openPalette, uploadFiles }}>
@@ -162,6 +213,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Saving, search and connections still work normally.
               </p>
               <button onClick={() => setBannerDismissed(true)} className="text-ink-3 hover:text-ink" aria-label="Dismiss">
+                <X className="size-4" />
+              </button>
+            </div>
+          )}
+
+          {needsVerify && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-strong bg-paper-2 px-4 py-2.5 text-[13px] text-ink-2 sm:px-8">
+              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-accent">Confirm</span>
+              <p className="flex-1">
+                Please confirm <span className="font-medium text-ink">{user.email}</span> so you can recover your account by email.
+              </p>
+              <button onClick={resendVerification} disabled={resending} className="font-medium text-ink underline underline-offset-4 disabled:opacity-50">
+                {resending ? "Sending…" : "Send link"}
+              </button>
+              <button onClick={() => setVerifyDismissed(true)} className="text-ink-3 hover:text-ink" aria-label="Dismiss">
                 <X className="size-4" />
               </button>
             </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 export type ThemePref = "system" | "light" | "dark";
 const KEY = "sb-theme";
@@ -13,16 +13,34 @@ function apply(pref: ThemePref) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
-export function useTheme() {
-  const [pref, setPref] = useState<ThemePref>("system");
+const listeners = new Set<() => void>();
 
-  useEffect(() => {
-    try {
-      setPref((localStorage.getItem(KEY) as ThemePref) || "system");
-    } catch {
-      /* storage unavailable */
-    }
-  }, []);
+function readPref(): ThemePref {
+  try {
+    return (localStorage.getItem(KEY) as ThemePref) || "system";
+  } catch {
+    return "system"; // storage unavailable
+  }
+}
+
+function subscribe(onChange: () => void) {
+  listeners.add(onChange);
+  // Another tab changed the theme: follow it.
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== KEY) return;
+    apply(readPref());
+    onChange();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** Theme preference, shared by every component that uses it (and across tabs). */
+export function useTheme() {
+  const pref = useSyncExternalStore(subscribe, readPref, () => "system" as ThemePref);
 
   useEffect(() => {
     if (pref !== "system") return;
@@ -33,13 +51,13 @@ export function useTheme() {
   }, [pref]);
 
   const set = useCallback((p: ThemePref) => {
-    setPref(p);
     try {
       localStorage.setItem(KEY, p);
     } catch {
       /* ignore */
     }
     apply(p);
+    listeners.forEach((l) => l());
   }, []);
 
   return { pref, setPref: set };

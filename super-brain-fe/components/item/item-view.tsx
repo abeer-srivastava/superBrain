@@ -8,24 +8,34 @@ import {
   AlertCircle, ArrowLeft, ArrowUpRight, Eye, EyeOff, FileText, MoreHorizontal, RotateCw, Sparkles, Star, Trash2, Waypoints, X, MessageSquareText,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { useItem, useRefreshLibrary, useRelated } from "@/lib/hooks";
+import { useSWRConfig } from "swr";
+import { useApplyLibraryChange, useItem, useRefreshLibrary, useRelated } from "@/lib/hooks";
+import { deferDelete } from "@/lib/pending-deletes";
+
+const UNDO_DELETE_MS = 6000;
 import { fileSize, itemTitle, KIND_LABEL, longDate, readingTime, relativeTime, sourceLabel } from "@/lib/format";
 import type { Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { KindIcon } from "@/components/ui/misc";
+import { ErrorState, KindIcon } from "@/components/ui/misc";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Textarea } from "@/components/ui/input";
 
 function useSaver(id: string) {
-  const { mutate } = useItem(id);
+  // Write the item cache directly: calling useItem here would start one more
+  // poller per editable field on the page.
+  const { mutate: mutateCache } = useSWRConfig();
   const refresh = useRefreshLibrary();
   return async (patch: Parameters<typeof api.content.update>[1], opts: { quiet?: boolean } = {}) => {
     try {
       const updated = await api.content.update(id, patch);
-      await mutate((prev) => (prev ? { ...prev, ...updated, extractedText: patch.extractedText ?? prev.extractedText } : updated), { revalidate: false });
-      refresh();
+      await mutateCache<Item>(
+        `content/${id}`,
+        (prev) => (prev ? { ...prev, ...updated, extractedText: patch.extractedText ?? prev.extractedText } : updated),
+        { revalidate: false },
+      );
+      void refresh({ upsert: updated });
       return true;
     } catch (e) {
       if (!opts.quiet) toast.error(e instanceof ApiError ? e.message : "Could not save");
@@ -37,8 +47,8 @@ function useSaver(id: string) {
 function EditableTitle({ item }: { item: Item }) {
   const save = useSaver(item._id);
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(itemTitle(item));
-  useEffect(() => setValue(itemTitle(item)), [item]);
+  // Draft only exists while editing; it starts from the latest title each time.
+  const [value, setValue] = useState("");
 
   const commit = async () => {
     setEditing(false);
@@ -71,7 +81,10 @@ function EditableTitle({ item }: { item: Item }) {
   }
   return (
     <h1
-      onClick={() => setEditing(true)}
+      onClick={() => {
+        setValue(itemTitle(item));
+        setEditing(true);
+      }}
       title="Click to rename"
       className="cursor-text font-display text-4xl leading-[1.1] text-ink decoration-line-strong decoration-1 underline-offset-8 hover:underline sm:text-[52px]"
     >
@@ -169,13 +182,12 @@ function Annotation({ item }: { item: Item }) {
 
 function NoteBody({ item }: { item: Item }) {
   const save = useSaver(item._id);
-  const [value, setValue] = useState(item.extractedText ?? "");
-  const [dirty, setDirty] = useState(false);
+  // Unedited, the note follows the server copy; once edited, the draft wins until saved or discarded.
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? item.extractedText ?? "";
+  const dirty = draft !== null;
   const [saving, setSaving] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (!dirty) setValue(item.extractedText ?? "");
-  }, [item.extractedText, dirty]);
   useEffect(() => {
     const el = ref.current;
     if (el) {
@@ -190,15 +202,14 @@ function NoteBody({ item }: { item: Item }) {
         ref={ref}
         value={value}
         onChange={(e) => {
-          setValue(e.target.value);
-          setDirty(true);
+          setDraft(e.target.value);
         }}
         aria-label="Note text"
         className="w-full resize-none bg-transparent text-[17px] leading-[1.75] text-ink outline-none"
       />
       {dirty && (
         <div className="sticky bottom-4 mt-2 flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={() => { setValue(item.extractedText ?? ""); setDirty(false); }}>
+          <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
             Discard
           </Button>
           <Button
@@ -207,7 +218,7 @@ function NoteBody({ item }: { item: Item }) {
             disabled={!value.trim()}
             onClick={async () => {
               setSaving(true);
-              if (await save({ extractedText: value })) setDirty(false);
+              if (await save({ extractedText: value })) setDraft(null);
               setSaving(false);
             }}
           >
@@ -291,10 +302,20 @@ export function ItemView({ id }: { id: string }) {
   const { data: item, error, isLoading, mutate } = useItem(id);
   const save = useSaver(id);
   const refresh = useRefreshLibrary();
+  const applyChange = useApplyLibraryChange();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
-  if (error) {
+  // A failed background poll keeps the cached item on screen; only a missing
+  // item is "Not found". Anything else is a load failure with a retry.
+  if (error && !item && !(error instanceof ApiError && error.status === 404)) {
+    return (
+      <div className="mx-auto max-w-xl px-6 py-24">
+        <ErrorState title="Couldn’t load this item" error={error} onRetry={() => void mutate()} />
+      </div>
+    );
+  }
+
+  if (error && !item) {
     return (
       <div className="mx-auto max-w-xl px-6 py-24 text-center">
         <h1 className="font-display text-4xl">Not found</h1>
@@ -328,17 +349,34 @@ export function ItemView({ id }: { id: string }) {
     }
   };
 
-  const remove = async () => {
-    setDeleting(true);
-    try {
-      await api.content.remove(id);
-      refresh();
-      toast.success("Deleted", { description: "The item, its index and any file are gone." });
-      router.push("/library");
-    } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Could not delete");
-      setDeleting(false);
-    }
+  const remove = () => {
+    setConfirmDelete(false);
+    const title = itemTitle(item);
+    // Hide it everywhere now; the server delete waits out the undo window.
+    applyChange({ remove: id });
+    const undo = deferDelete(id, UNDO_DELETE_MS, async ({ keepalive } = {}) => {
+      try {
+        await api.content.remove(id, { keepalive });
+      } catch (e) {
+        if (!keepalive) toast.error(e instanceof ApiError ? e.message : "Could not delete", { description: title });
+      } finally {
+        if (!keepalive) void refresh();
+      }
+    });
+    toast.success("Deleted", {
+      description: title,
+      duration: UNDO_DELETE_MS,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (undo()) {
+            toast.success("Restored", { description: title });
+            void refresh();
+          }
+        },
+      },
+    });
+    router.push("/library");
   };
 
   const processing = item.status === "processing";
@@ -517,13 +555,13 @@ export function ItemView({ id }: { id: string }) {
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="Delete this item?"
-        description="It will be removed from your library, search index and answers. Uploaded files are deleted too. This can’t be undone."
+        description="It will be removed from your library, search index and answers. Uploaded files are deleted too. You’ll have a few seconds to undo."
       >
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={remove} loading={deleting}>
+          <Button variant="danger" onClick={remove}>
             Delete
           </Button>
         </div>

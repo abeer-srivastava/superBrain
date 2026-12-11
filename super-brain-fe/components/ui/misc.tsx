@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import type { ContentKind } from "@/lib/types";
-import { FileText, Image as ImageIcon, Link2, StickyNote } from "lucide-react";
+import { AlertCircle, FileText, Image as ImageIcon, Link2, RotateCw, StickyNote } from "lucide-react";
 
 export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
@@ -55,6 +55,50 @@ export function EmptyState({ icon, title, children, action }: { icon?: React.Rea
       <h3 className="font-display text-2xl text-ink">{title}</h3>
       {children ? <div className="mt-2 max-w-sm text-sm leading-relaxed text-ink-2">{children}</div> : null}
       {action ? <div className="mt-6">{action}</div> : null}
+    </div>
+  );
+}
+
+/** Human message for a failed request; falls back to a generic line for unknown errors. */
+export function errorMessage(error: unknown, fallback = "Something went wrong. Please try again.") {
+  return error instanceof Error && error.name === "ApiError" && error.message ? error.message : fallback;
+}
+
+/** Short request id for server-side failures, so people can quote it when reporting a problem. */
+function serverRef(error: unknown) {
+  const e = error as { name?: string; status?: number; requestId?: string } | null;
+  return e?.name === "ApiError" && (e.status ?? 0) >= 500 && e.requestId ? e.requestId.slice(0, 8) : null;
+}
+
+/** A failed load, with a way to retry. Never disguise a failure as "empty". */
+export function ErrorState({ title = "Couldn’t load this", error, onRetry, compact }: { title?: string; error: unknown; onRetry?: () => void; compact?: boolean }) {
+  if (compact) {
+    return (
+      <div role="alert" className="flex items-start gap-2 bg-danger-soft px-3 py-2 text-[13px] text-danger">
+        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+        <span className="flex-1">{errorMessage(error)}</span>
+        {onRetry && (
+          <button onClick={onRetry} className="flex shrink-0 items-center gap-1 font-medium hover:underline">
+            <RotateCw className="size-3" /> Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div role="alert" className="flex flex-col items-center justify-center border border-dashed border-danger/50 px-6 py-16 text-center animate-fade-up">
+      <AlertCircle className="mb-4 size-8 text-danger" strokeWidth={1.5} />
+      <h3 className="font-display text-2xl text-ink">{title}</h3>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-ink-2">{errorMessage(error)}</p>
+      {serverRef(error) && <p className="mt-2 font-mono text-[11px] text-ink-3">Reference {serverRef(error)}</p>}
+      {onRetry && (
+        <button
+          onClick={onRetry}
+          className="mt-6 inline-flex h-9 items-center gap-1.5 border border-ink px-4 text-[13px] text-ink transition-colors hover:bg-ink hover:text-paper"
+        >
+          <RotateCw className="size-3.5" /> Try again
+        </button>
+      )}
     </div>
   );
 }

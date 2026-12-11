@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Library, MessageSquareText, Search, Settings, Star, LogOut, Monitor, Moon, Sun, ChevronsUpDown } from "lucide-react";
 import { api } from "@/lib/api";
-import { useIsMac, useStats } from "@/lib/hooks";
+import { useClearCache, useIsMac, useStats } from "@/lib/hooks";
 import { useTheme, type ThemePref } from "@/lib/theme";
 import { compactNumber, KIND_PLURAL } from "@/lib/format";
 import type { ContentKind, User } from "@/lib/types";
@@ -36,6 +36,7 @@ export function Sidebar({ user }: { user: User }) {
   const { openPalette } = useShell();
   const { pref, setPref } = useTheme();
   const mac = useIsMac();
+  const clearCache = useClearCache();
 
   const onLibrary = pathname === "/library";
   const type = params.get("type");
@@ -45,6 +46,7 @@ export function Sidebar({ user }: { user: User }) {
 
   const signOut = async () => {
     await api.auth.signout().catch(() => undefined);
+    clearCache();
     router.replace("/signin");
   };
 

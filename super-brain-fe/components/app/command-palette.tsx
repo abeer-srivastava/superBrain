@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import useSWR from "swr";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import * as D from "@radix-ui/react-dialog";
@@ -10,7 +11,6 @@ import { api, ApiError } from "@/lib/api";
 import { useDebounced, useRefreshLibrary } from "@/lib/hooks";
 import { useTheme } from "@/lib/theme";
 import { hostname, itemTitle, looksLikeUrl, relativeTime, sourceLabel } from "@/lib/format";
-import type { SearchHit } from "@/lib/types";
 import { Kbd, KindIcon } from "@/components/ui/misc";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -41,32 +41,24 @@ export function CommandPalette({ open, onOpenChange, initialQuery }: { open: boo
   const refresh = useRefreshLibrary();
   const { pref, setPref } = useTheme();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchHit[]>([]);
-  const [searching, setSearching] = useState(false);
   const debounced = useDebounced(query, 180);
 
-  useEffect(() => {
+  // Start each opening from the requested query (adjusting state during render,
+  // not in an effect, avoids a flash of the previous query).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) setQuery(initialQuery);
-    else setResults([]);
-  }, [open, initialQuery]);
+  }
 
-  useEffect(() => {
-    const q = debounced.trim();
-    if (!q || looksLikeUrl(q)) {
-      setResults([]);
-      return;
-    }
-    let cancelled = false;
-    setSearching(true);
-    api
-      .search(q)
-      .then((r) => !cancelled && setResults(r.results))
-      .catch(() => !cancelled && setResults([]))
-      .finally(() => !cancelled && setSearching(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [debounced]);
+  // SWR handles cancellation of superseded searches, dedupes, and caches repeats.
+  const searchQ = debounced.trim();
+  const { data, isValidating: searching } = useSWR(
+    open && searchQ && !looksLikeUrl(searchQ) ? ["search", searchQ] : null,
+    ([, s]: [string, string]) => api.search(s),
+    { revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: false },
+  );
+  const results = open && searchQ && !looksLikeUrl(searchQ) ? (data?.results ?? []) : [];
 
   const go = (href: string) => {
     onOpenChange(false);
@@ -79,9 +71,9 @@ export function CommandPalette({ open, onOpenChange, initialQuery }: { open: boo
   const saveLink = async () => {
     onOpenChange(false);
     try {
-      await api.content.createLink(q);
+      const created = await api.content.createLink(q);
       toast.success("Saved", { description: `Reading ${hostname(q.startsWith("http") ? q : `https://${q}`)}…` });
-      refresh();
+      void refresh({ upsert: created });
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not save that link");
     }
@@ -90,9 +82,9 @@ export function CommandPalette({ open, onOpenChange, initialQuery }: { open: boo
   const saveNote = async () => {
     onOpenChange(false);
     try {
-      await api.content.createNote(q);
+      const created = await api.content.createNote(q);
       toast.success("Note saved");
-      refresh();
+      void refresh({ upsert: created });
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not save that note");
     }

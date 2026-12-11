@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSWRConfig } from "swr";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { ArrowUp, FileText, MessageSquarePlus, PanelLeft, Square, Trash2, X } from "lucide-react";
@@ -11,6 +12,7 @@ import { itemTitle, relativeTime } from "@/lib/format";
 import type { Message, Source } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { AnswerMarkdown, SourceList } from "./answer";
+import { ErrorState } from "@/components/ui/misc";
 
 interface LiveMessage extends Message {
   streaming?: boolean;
@@ -18,7 +20,7 @@ interface LiveMessage extends Message {
 }
 
 function ThreadList({ activeId, onNew, onPick }: { activeId: string | null; onNew: () => void; onPick: () => void }) {
-  const { data: threads, mutate } = useThreads();
+  const { data: threads, error, mutate } = useThreads();
   const router = useRouter();
   const remove = async (id: string) => {
     await api.threads.remove(id).catch(() => toast.error("Could not delete conversation"));
@@ -33,7 +35,11 @@ function ThreadList({ activeId, onNew, onPick }: { activeId: string | null; onNe
         </Button>
       </div>
       <div className="flex-1 overflow-y-auto px-2 pb-4 scrollbar-thin">
-        {threads && threads.length > 0 ? (
+        {error && !threads ? (
+          <div className="px-1 py-2">
+            <ErrorState compact error={error} onRetry={() => void mutate()} />
+          </div>
+        ) : threads && threads.length > 0 ? (
           <ul className="space-y-0.5">
             {threads.map((t) => (
               <li key={t._id} className="group relative">
@@ -76,6 +82,7 @@ export function AskView() {
   const { data: thread } = useThread(threadParam);
   const { mutate: refreshThreads } = useThreads();
   const { data: aboutItem } = useItem(about);
+  const { mutate: mutateCache } = useSWRConfig();
 
   const [messages, setMessages] = useState<LiveMessage[]>([]);
   const [threadId, setThreadId] = useState<string | null>(threadParam);
@@ -132,6 +139,8 @@ export function AskView() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      let resolvedThreadId = threadId;
+      let failed = false;
       await askStream(
         q,
         { threadId: threadId ?? undefined, contentId: scope ?? undefined },
@@ -139,22 +148,33 @@ export function AskView() {
           onSources: (sources: Source[]) => update((m) => ({ ...m, sources })),
           onToken: (delta) => update((m) => ({ ...m, content: m.content + delta })),
           onThread: ({ id }) => {
+            resolvedThreadId = id;
             if (id !== threadId) {
               setThreadId(id);
               router.replace(`/ask?t=${id}`, { scroll: false });
             }
             void refreshThreads();
           },
-          onError: (message) => update((m) => ({ ...m, error: message })),
+          onError: (message) => {
+            failed = true;
+            update((m) => ({ ...m, error: message }));
+          },
         },
         controller.signal,
       );
       update((m) => ({ ...m, streaming: false }));
+      // The server has persisted the full exchange now: refresh the cached
+      // thread (so reopening it later isn't missing this answer) and the list
+      // (message count, ordering). Skipped on error so the error stays visible.
+      if (resolvedThreadId && !failed && !controller.signal.aborted) {
+        void mutateCache(`ask/threads/${resolvedThreadId}`);
+        void refreshThreads();
+      }
       setBusy(false);
       abortRef.current = null;
       textareaRef.current?.focus();
     },
-    [busy, threadId, scope, router, refreshThreads],
+    [busy, threadId, scope, router, refreshThreads, mutateCache],
   );
 
   // Arriving with ?q= (from the command palette or an item page).

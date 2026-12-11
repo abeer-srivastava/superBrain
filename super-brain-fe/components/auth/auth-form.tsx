@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSWRConfig } from "swr";
+import { useClearCache } from "@/lib/hooks";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { FieldError, Input, Label } from "@/components/ui/input";
+import { OAUTH_ERROR_MESSAGE, OAuthButtons } from "./oauth-buttons";
+import { useFeatures } from "@/lib/hooks";
 
 function safeNext(next: string | null) {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : "/library";
@@ -16,6 +19,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
   const router = useRouter();
   const params = useSearchParams();
   const { mutate } = useSWRConfig();
+  const clearCache = useClearCache();
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -23,6 +27,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(false);
   const next = safeNext(params.get("next"));
+  const features = useFeatures();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,6 +35,8 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
     setError(null);
     try {
       const r = mode === "signin" ? await api.auth.signin(identifier, password) : await api.auth.signup(username, email, password);
+      // Drop anything cached for a previous account before seeding the new one.
+      clearCache();
       await mutate("auth/me", r, { revalidate: false });
       router.replace(next);
     } catch (err) {
@@ -38,7 +45,13 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
     }
   };
 
-  const general = error && (!error.errors || mode === "signin") ? error.message : undefined;
+  const oauthError = params.get("error");
+  const general =
+    error && (!error.errors || mode === "signin")
+      ? error.message
+      : !error && oauthError
+        ? (OAUTH_ERROR_MESSAGE[oauthError] ?? OAUTH_ERROR_MESSAGE.exchange_failed)
+        : undefined;
 
   return (
     <div>
@@ -46,6 +59,8 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
       <p className="mt-3 text-[15px] text-ink-2">
         {mode === "signin" ? "Sign in to your library." : "Create your SuperBrain. It’s private by default."}
       </p>
+
+      <OAuthButtons next={next} />
 
       <form onSubmit={submit} className="mt-8 space-y-4" noValidate>
         {mode === "signin" ? (
@@ -68,9 +83,16 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
           </>
         )}
         <div>
-          <Label htmlFor="password" hint={mode === "signup" ? "At least 8 characters" : undefined}>
-            Password
-          </Label>
+          <div className="flex items-baseline justify-between">
+            <Label htmlFor="password" hint={mode === "signup" ? "At least 8 characters" : undefined}>
+              Password
+            </Label>
+            {mode === "signin" && features?.email && (
+              <Link href="/forgot-password" className="text-[13px] text-ink-3 underline decoration-line-strong underline-offset-4 hover:text-ink">
+                Forgot password?
+              </Link>
+            )}
+          </div>
           <Input
             id="password"
             type="password"

@@ -30,6 +30,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (clientIp) headers.set("x-forwarded-for", clientIp);
   headers.set("x-forwarded-proto", req.nextUrl.protocol.replace(":", ""));
   headers.set("x-forwarded-host", req.headers.get("host") ?? "");
+  // One id per request, end to end: the API echoes it and tags its logs with it.
+  if (!headers.has("x-request-id")) headers.set("x-request-id", crypto.randomUUID());
 
   const hasBody = !["GET", "HEAD"].includes(req.method);
   let upstream: Response;
@@ -40,11 +42,20 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       body: hasBody ? req.body : undefined,
       redirect: "manual",
       cache: "no-store",
+      // We forward the browser's Cookie header ourselves. "omit" also turns off
+      // fetch's 401 credential-retry step, which otherwise makes any 401 reply
+      // to a streamed body (e.g. a wrong password) throw, surfacing as a 502.
+      credentials: "omit",
       // Required by Node's fetch to stream a request body.
       ...(hasBody ? { duplex: "half" } : {}),
     } as RequestInit);
   } catch {
-    return Response.json({ statusCode: 502, message: "SuperBrain's API is unreachable. Please try again shortly." }, { status: 502 });
+    const requestId = headers.get("x-request-id")!;
+    console.error(`[proxy] ${req.method} ${target} unreachable [req ${requestId}]`);
+    return Response.json(
+      { statusCode: 502, message: "SuperBrain's API is unreachable. Please try again shortly.", requestId },
+      { status: 502, headers: { "x-request-id": requestId } },
+    );
   }
 
   const out = new Headers();
