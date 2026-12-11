@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🖥 SuperBrain Web (Next.js)
 
-## Getting Started
+The SuperBrain web app: library, item pages, Ask, settings, public share pages and the bookmarklet capture popup.
 
-First, run the development server:
+See the [root README](../README.md) for the full-stack setup and API reference.
+
+## Getting started
+
+Start the backend first (see [`../super-brain-be`](../super-brain-be/README.md)), then:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev        # http://localhost:3001
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The app calls the API through its own same-origin proxy (`app/api/v1/[...path]/route.ts`), so the session stays in an httpOnly cookie and no token is ever readable by page scripts. The proxy forwards to `BACKEND_URL` (default `http://localhost:3000`), streams uploads and server-sent events, and adds an `x-request-id` to every request.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How data stays fresh
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Data fetching uses [SWR](https://swr.vercel.app). The pieces that keep every view current without a reload live in `lib/`:
 
-## Learn More
+| File | Role |
+|---|---|
+| `lib/hooks.ts` | Data hooks. `useRefreshLibrary()` revalidates every library list (including paginated `useSWRInfinite` lists, which SWR's filter-style `mutate` skips), item pages, stats and resurfacing. `useApplyLibraryChange()` shows creates, edits and deletes instantly. `useClearCache()` wipes cached data when the signed-in account changes. |
+| `lib/live.ts`, `lib/live-state.ts` | One `EventSource` per tab on `/api/v1/events`. Server events trigger a batched refresh. While connected, polling relaxes from 2.5s to 20s as a safety net. |
+| `lib/pending-deletes.ts` | Undoable deletes: items are hidden immediately and deleted on the server after 6s. Pending deletes are still sent if the tab closes. |
+| `lib/api.ts` | Typed API client. `ApiError` carries `status`, field `errors` and the server `requestId`. Uploads use XHR to report progress. |
 
-To learn more about Next.js, take a look at the following resources:
+Sign in with Google/GitHub uses plain links to `/api/v1/auth/oauth/:provider/start`, shown only for providers listed in `/health/features`. A full-page navigation is required for the provider redirect and its state cookie. Error codes returned to `/signin?error=` are mapped to messages in `components/auth/oauth-buttons.tsx`, and Settings → Connected accounts handles connecting and disconnecting.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Email flows live in `components/auth/recovery.tsx` (the `/forgot-password`, `/reset-password` and `/verify-email` pages). `lib/fragment-token.ts` reads the one-time token from the URL fragment and then removes it from the address bar. Tokens are only redeemed on an explicit click or form submit, never on page load. The app shell shows a "confirm your email" banner until the address is confirmed.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Uploads run two at a time with progress toasts. Files over the server's limit (`/health/features` → `maxUploadMb`) are rejected before uploading. Failed loads show an error with Retry, never a misleading empty state.
 
-## Deploy on Vercel
+## Scripts
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Script | What it does |
+|---|---|
+| `npm run dev` | Dev server on port 3001 |
+| `npm run build` / `npm start` | Production build and serve |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
+| `npm run test:e2e` | Playwright end-to-end tests |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## End-to-end tests
+
+The tests in `e2e/` run against a live stack. Start the API and `npm run dev` first, then:
+
+```bash
+npx playwright install chromium     # once (or use installed Chrome: PW_CHANNEL=chrome)
+npm run test:e2e
+```
+
+- `E2E_BASE_URL` points the tests at another address (default `http://localhost:3001`).
+- Each worker signs up a throwaway account and deletes it afterwards.
+- The helpers wait out the API's rate limits instead of failing.
+- Email flows (`e2e/recovery.spec.ts`) run when `E2E_MAIL_OUTBOX` points at the API's `MAIL_OUTBOX_DIR`; they read the real emails and follow the links.
+- Covered: capture, upload, live updates from another tab or device, size limits, undo delete, account switching, the Google/GitHub sign-in UI (with stubbed feature flags), and a guard against refetch loops.
+
+## Structure
+
+```
+app/            routes: (app)/library, item/[id], ask, settings · (auth)/signin, signup · share/[hash] · capture
+components/     app shell, sidebar, library, item view, ask, command palette, UI primitives
+lib/            API client, data hooks, live updates, theme, formatting
+e2e/            Playwright tests
+```
